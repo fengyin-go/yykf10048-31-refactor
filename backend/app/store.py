@@ -32,18 +32,42 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """开启一次写事务。
+
+        事务内对其他模块的写入必须先经 mark_dirty 登记，提交时与主模块一起
+        原子落盘，保证受理结果与台账扣减不会各写一半。
+        """
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            dirty: dict[str, list] = {}
+            token = self.active.set((db, module, records, dirty))
             try:
                 yield
                 db.execute(
                     "UPDATE modules SET records=? WHERE name=?",
                     (json.dumps(records, ensure_ascii=False), module),
                 )
+                for name, rows in dirty.items():
+                    db.execute(
+                        "INSERT INTO modules(records, name) VALUES(?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (json.dumps(rows, ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
+
+    def mark_dirty(self, module):
+        """登记事务内将要写入的其他模块，返回其可就地修改的记录列表。"""
+        active = self.active.get()
+        if active is None:
+            raise RuntimeError("mark_dirty 只能在 store.edit 事务内调用")
+        db, current, records, dirty = active
+        if module == current:
+            return records
+        if module not in dirty:
+            dirty[module] = self.read(db, module)
+        return dirty[module]
 
     @staticmethod
     def read(db, module):
@@ -58,8 +82,15 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, current, records, dirty = active
+            if module == current:
+                return records
+            # 事务内的跨模块读按连接缓存：首次读取即登记为脏模块的工作副本，
+            # 后续 mark_dirty 拿到同一对象，就地修改在提交时一并落盘，
+            # 不会出现“读到一份、写入另一份”的不一致。
+            if module not in dirty:
+                dirty[module] = self.read(db, module)
+            return dirty[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 

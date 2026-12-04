@@ -14,6 +14,7 @@ from app.services.routing import RoutingService
 from app.services.audit import AuditService
 from app.services.blacklist import BlacklistService
 from app.services.quota import QuotaService
+from app.services.reservation import ReservationService
 from app.services.schedule import ScheduleService
 from app.services.dependency import DependencyService
 from app.services.drain import DrainService
@@ -36,6 +37,7 @@ SERVICES: dict[str, BaseModuleService] = {
     "audit": AuditService(),
     "blacklist": BlacklistService(),
     "quota": QuotaService(),
+    "reservation": ReservationService(),
     "schedule": ScheduleService(),
     "dependency": DependencyService(),
     "drain": DrainService(),
